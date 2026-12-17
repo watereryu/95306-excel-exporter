@@ -1,0 +1,91 @@
+name: 合并后自动发布版本 (Auto Release)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '95306-table-export-excel.user.js'
+      - 'CHANGELOG.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 检查版本号并发布 Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取完整代码与标签
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 提取版本号与更新日志
+        id: meta
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+
+          const script = fs.readFileSync('95306-table-export-excel.user.js', 'utf8');
+          const verMatch = script.match(/^\/\/\s*@version\s+([^\s]+)/m);
+          if (!verMatch) {
+            throw new Error('未在脚本头部找到 @version 字段');
+          }
+          const version = verMatch[1].trim();
+          if (!/^\d+\.\d+\.\d+$/.test(version)) {
+            throw new Error(`@version 格式必须为 X.Y.Z，当前为: ${version}`);
+          }
+
+          const changelog = fs.readFileSync('CHANGELOG.md', 'utf8');
+          const lines = changelog.split(/\r?\n/);
+          let inSection = false;
+          const bodyLines = [];
+          for (const line of lines) {
+            if (/^## \[/.test(line)) {
+              if (inSection) break;
+              if (line.startsWith(`## [${version}]`)) inSection = true;
+              continue;
+            }
+            if (inSection) bodyLines.push(line);
+          }
+          const sectionBody = bodyLines.join('\n').trim() || `发布 v${version} 版本。`;
+
+          const repo = process.env.REPO;
+          const releaseNotes = [
+            `## 更新内容 (v${version})`,
+            '',
+            sectionBody,
+            '',
+            '### 一键安装 / 更新',
+            `- **主链接（GitHub 原生，支持自动更新）**：https://raw.githubusercontent.com/${repo}/main/95306-table-export-excel.user.js`,
+            `- **国内备用链接（jsDelivr 加速）**：https://fastly.jsdelivr.net/gh/${repo}@main/95306-table-export-excel.user.js`
+          ].join('\n');
+
+          fs.writeFileSync('/tmp/release_notes.md', releaseNotes, 'utf8');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `VERSION=${version}\nTAG=v${version}\n`);
+          console.log(`已提取版本: ${version} -> 标签: v${version}`);
+          EOF
+
+      - name: 创建 GitHub Release 与标签
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.TAG }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null || gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "标签或 Release ${TAG} 已存在，跳过自动发布。"
+            exit 0
+          fi
+          gh release create "${TAG}" 95306-table-export-excel.user.js \
+            --title "${TAG}" \
+            --notes-file /tmp/release_notes.md \
+            --target "${TARGET_SHA}"

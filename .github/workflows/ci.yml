@@ -1,0 +1,28 @@
+name: 脚本自动检查 (CI)
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+jobs:
+  verify:
+    name: 语法检查与模拟导出测试
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 检查脚本语法
+        run: node --check 95306-table-export-excel.user.js
+
+      - name: 运行导出与 XLSX 结构验证测试
+        run: node tests/verify.mjs
